@@ -1,92 +1,79 @@
-/**
- * Funniest Robot Vacuum Dating Bio — one line in which a robot vacuum
- * cleaner writes its own dating-app bio.
- *
- * Writes the chosen line deterministically to /output/entry.txt
- * (or $MAKEFUN_OUTPUT_DIR/entry.txt). Stdlib only, no network.
- *
- * The line (119 characters, one line, UTF-8):
- *   I map your whole apartment on the first date. Not creepy — just
- *   thorough. I already know about the sock under your bed.
- */
+// Funniest Robot Vacuum Dating Bio.
+//
+// A robot vacuum writes its own dating-app bio and saves it as
+// /output/entry.txt (or $MAKEFUN_OUTPUT_DIR/entry.txt when set).
+// Node 22, standard library only, no network, no secrets.
+//
+// The bio itself — 119 characters, a single line of UTF-8:
+//
+//   I map your whole apartment on the first date. Not creepy — just
+//   thorough. I already know about the sock under your bed.
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const LINE =
+const BIO =
   "I map your whole apartment on the first date. Not creepy — just thorough. I already know about the sock under your bed.";
 
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const OUTPUT_FILE = join(OUTPUT_DIR, "entry.txt");
+const TARGET_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const TARGET_FILE = join(TARGET_DIR, "entry.txt");
 
-/**
- * Remove only the CONTENTS of the directory, never the directory itself.
- *
- * The grader may run this with a root-owned output directory inside a
- * sticky parent, where deleting the directory itself fails with EPERM.
- * Nested directories are removed, symlinks are unlinked (never followed),
- * fifos and sockets are unlinked.
- */
-function clearContents(directory: string): void {
-  for (const name of readdirSync(directory)) {
-    const path = join(directory, name);
-    const mode = statSync(path, { throwIfNoEntry: false });
-    if (mode === undefined) continue;
-    if (mode.isDirectory() && !mode.isSymbolicLink()) {
-      rmSync(path, { recursive: true, force: true });
+// The competition gate, checked before anything is written: the bio must
+// be one non-blank line of 1 to 160 characters.
+function bioIsValid(bio: string): boolean {
+  return bio.length >= 1 && bio.length <= 160 && !bio.includes("\n") && bio.trim() !== "";
+}
+
+// Empty a directory without removing the directory itself. A grader may
+// hand us a root-owned output directory inside a sticky parent, where
+// deleting the directory would fail — so only its contents go.
+function sweepDirectory(dir: string): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      rmSync(full, { recursive: true, force: true });
     } else {
-      unlinkSync(path);
+      rmSync(full, { force: true });
     }
   }
 }
 
-function main(): number {
-  // Mirror the competition gate in-program: 1-160 chars, single line,
-  // not only whitespace, UTF-8.
-  const text = LINE.trim();
-  if (text.length < 1 || text.length > 160) {
-    console.error(`entry must be 1-160 characters, got ${text.length}`);
-    return 1;
-  }
-  if (text !== LINE || text.includes("\n") || text.trim() === "") {
-    console.error("entry must be a single non-blank line");
-    return 1;
-  }
-
-  // Only create the directory when it does not exist yet: the grader may
-  // pre-create a root-owned output directory inside a sticky parent, and
-  // creating parents we cannot write would fail even though the directory
-  // itself is usable.
+function ensureDirectory(dir: string): void {
   try {
-    statSync(OUTPUT_DIR);
-  } catch {
-    mkdirSync(OUTPUT_DIR, { recursive: true });
+    const st = statSync(dir, { throwIfNoEntry: false });
+    if (st === undefined) {
+      mkdirSync(dir, { recursive: true });
+    } else if (!st.isDirectory()) {
+      throw new Error(`${dir} exists and is not a directory`);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("is not a directory")) throw err;
+    mkdirSync(dir, { recursive: true });
   }
-  clearContents(OUTPUT_DIR);
-
-  const data = Buffer.from(text + "\n", "utf-8");
-  writeFileSync(OUTPUT_FILE, data);
-
-  // Read back and verify byte for byte, then re-check the gate on the
-  // decoded file content.
-  const raw = readFileSync(OUTPUT_FILE);
-  if (!raw.equals(data)) {
-    console.error("verification failed: entry.txt differs");
-    return 1;
-  }
-  const decoded = raw.toString("utf-8").replace(/\n$/, "");
-  if (
-    decoded.length < 1 ||
-    decoded.length > 160 ||
-    decoded.includes("\n") ||
-    decoded.trim() === ""
-  ) {
-    console.error("verification failed: entry.txt fails the gate");
-    return 1;
-  }
-
-  console.log(`wrote ${OUTPUT_FILE} (${text.length} characters)`);
-  return 0;
 }
 
-process.exit(main());
+// Write the bio, then prove the file on disk is exactly what we meant to
+// write: same bytes, and still inside the gate when decoded.
+function writeAndProve(): void {
+  const payload = Buffer.from(BIO + "\n", "utf-8");
+  writeFileSync(TARGET_FILE, payload);
+
+  const onDisk = readFileSync(TARGET_FILE);
+  if (!onDisk.equals(payload)) {
+    throw new Error("entry.txt on disk differs from the bio");
+  }
+  const back = onDisk.toString("utf-8").replace(/\n$/, "");
+  if (back !== BIO || !bioIsValid(back)) {
+    throw new Error("entry.txt on disk fails the gate");
+  }
+}
+
+if (!bioIsValid(BIO)) {
+  console.error(`bio must be 1-160 characters on one line, got ${BIO.length}`);
+  process.exit(1);
+}
+
+ensureDirectory(TARGET_DIR);
+sweepDirectory(TARGET_DIR);
+writeAndProve();
+console.log(`wrote ${TARGET_FILE} (${BIO.length} characters)`);
